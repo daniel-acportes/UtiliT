@@ -4,6 +4,6 @@ O UtiliT continua 100% estático no GitHub Pages. A sincronização usa o Google
 
 ## Consequências
 
-- O token de acesso vive só na memória (cerca de 1 h) e nunca vai para o `localStorage`. Pedir um token novo abre um popup do Google, que o navegador só permite dentro de um clique. Ao abrir a página ou quando o token expira, o app tenta renovar sem interação. Se não conseguir, a sincronização fica pausada até a pessoa clicar em "Sincronizar agora".
-- Conflitos: na primeira sincronização de cada dispositivo, os dados são mesclados com `mergeImported` e o arquivo na nuvem vence. Depois disso, vence a gravação mais recente (`updatedAt`).
+- O token de acesso (cerca de 1 h) fica na `sessionStorage` da aba, nunca no `localStorage`. Pedir um token novo abre um popup do Google, que o navegador só permite dentro de um clique. Por isso não há renovação silenciosa: numa aba nova ou com o token expirado, a sincronização pausa até um clique em "Reconectar". Esse é o custo de não ter backend; o fluxo com refresh token exigiria um servidor.
+- Conflitos: na primeira sincronização de cada dispositivo, os dados são mesclados com `mergeImported` e o arquivo na nuvem vence. Depois disso, se só um lado mudou, ele vence. Se os dois mudaram, mescla de novo (em mesma URL vence o lado alterado por último), preferindo ressuscitar uma exclusão a perder um atalho.
 - O Client ID do OAuth fica no código (não é segredo). Sem ele, a sincronização some da interface.

@@ -47,14 +47,18 @@ test('cloud changed + nothing pending: adopts cloud with local settings', () => 
   assert.equal(r.at, 200);
 });
 
-test('both changed: newest updatedAt wins', () => {
+test('both changed: merges both sides (newest wins on same URL) and pushes', () => {
   const state = { ...emptySyncState(), lastRemoteAt: 100, pending: true };
-  const cloudWins = resolveSync({ local, remote: remote(300), state: { ...state, localAt: 250 } });
-  assert.equal(cloudWins.push, false);
-  assert.deepEqual(cloudWins.data.topics.map((t) => t.title), ['Casa']);
-  const localWins = resolveSync({ local, remote: remote(300), state: { ...state, localAt: 350 } });
-  assert.equal(localWins.push, true);
-  assert.equal(localWins.data, local);
+  const shared = (name) => [{ id: 'trabalho', title: 'Trabalho', sites: [site('site_1', 'https://a.com/', name)] }];
+  const cloud = remote(300, [...shared('nuvem'), { id: 'casa', title: 'Casa', sites: [site('site_9', 'https://b.com/')] }]);
+  const mine = { ...local, topics: shared('local') };
+  const localNewer = resolveSync({ local: mine, remote: cloud, state: { ...state, localAt: 350 } });
+  assert.equal(localNewer.push, true);
+  assert.deepEqual(localNewer.data.topics.map((t) => t.title).sort(), ['Casa', 'Trabalho']);
+  assert.equal(localNewer.data.topics.find((t) => t.id === 'trabalho').sites[0].name, 'local');
+  assert.deepEqual(localNewer.data.settings, local.settings);
+  const cloudNewer = resolveSync({ local: mine, remote: cloud, state: { ...state, localAt: 250 } });
+  assert.equal(cloudNewer.data.topics.find((t) => t.id === 'trabalho').sites[0].name, 'nuvem');
 });
 
 test('nothing changed: no-op', () => {

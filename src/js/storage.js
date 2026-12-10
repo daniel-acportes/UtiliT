@@ -695,6 +695,7 @@ export function cloudPayload(data, updatedAt) {
 
 // Decide a troca entre dados locais e o arquivo na nuvem.
 // Devolve { data, push, at }: data = estado local resultante; push = enviar data à nuvem;
+// (os dois lados alterados → mescla com mergeImported e envia)
 // at = updatedAt da nuvem adotada (quando não envia).
 export function resolveSync({ local, remote, state }) {
   const valid = isObject(remote) && Array.isArray(remote.topics);
@@ -704,6 +705,9 @@ export function resolveSync({ local, remote, state }) {
   if (state.lastRemoteAt === null) return { data: mergeImported(local, remote), push: true, at: null };
   const remoteChanged = remoteAt !== state.lastRemoteAt;
   if (!remoteChanged) return { data: local, push: state.pending, at: remoteAt };
-  if (!state.pending || remoteAt >= state.localAt) return { data: keepSettings(remote), push: false, at: remoteAt };
-  return { data: local, push: true, at: null };
+  if (!state.pending) return { data: keepSettings(remote), push: false, at: remoteAt };
+  // Os dois lados mudaram: mescla para não perder atalhos (exclusões podem voltar).
+  // Em mesma URL vence o lado alterado por último.
+  const merged = remoteAt >= state.localAt ? mergeImported(local, remote) : mergeImported(keepSettings(remote), local);
+  return { data: merged, push: true, at: null };
 }

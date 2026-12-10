@@ -32,6 +32,7 @@ test('read: returns parsed data and sends the bearer token', async () => {
   assert.equal(r.data.updatedAt, 5);
   assert.equal(calls[0].init.headers.Authorization, 'Bearer tok');
   assert.match(calls[0].url, /spaces=appDataFolder/);
+  assert.match(calls[0].url, /orderBy=createdTime/); // todos os dispositivos escolhem o mesmo arquivo
 });
 
 test('read: invalid JSON in the cloud file → data null, keeps id', async () => {
@@ -73,4 +74,9 @@ test('errors carry a code: auth, http, network', async () => {
   assert.equal(await codeOf(client(fakeFetch([{ match: isList, status: 401, body: {} }]).fetch).read()), 'auth');
   assert.equal(await codeOf(client(fakeFetch([{ match: isList, status: 500, body: {} }]).fetch).read()), 'http');
   assert.equal(await codeOf(client(fakeFetch([]).fetch).read()), 'network');
+});
+
+test('non-JSON API response → http error', async () => {
+  const { fetch } = fakeFetch([{ match: isList, body: '<html>portal</html>' }]);
+  assert.equal(await client(fetch).read().then(() => null, (e) => e.code), 'http');
 });

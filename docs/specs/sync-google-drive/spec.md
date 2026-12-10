@@ -12,9 +12,9 @@ Login opcional "Entrar com Google". Com login, os dados locais são sincronizado
 3. No primeiro login de um dispositivo que já tem atalhos, nada se perde: mescla com o arquivo na nuvem (regra do Importar, §6).
 4. Cada mudança sobe sozinha alguns segundos depois. Ao abrir a página ou voltar à aba, baixo o que mudou em outro dispositivo.
 5. Tema e cor de destaque não sincronizam.
-6. Edito em dois dispositivos sem conexão: ao reconectar, vence a gravação mais recente.
+6. Edito em dois dispositivos sem conexão: ao reconectar, os dois lados são mesclados (nada se perde; em mesma URL vence a edição mais recente).
 7. Posso sair da conta; os dados locais ficam.
-8. Se o login expira e não dá para renovar sem interação, vejo isso no modal e reconecto com um clique.
+8. Numa aba nova (ou depois de ~1 h), a sincronização pausa; um aviso aparece e eu reconecto com um clique no modal.
 
 ## Decisões de implementação
 - `storage.js` (puro): `cloudPayload(data, updatedAt)`, `resolveSync(...)` e o estado de sincronização em `localStorage` (`utilit_sync`: `{ signedIn, email, lastRemoteAt, localAt, pending }`). O schema `utilit_data` não muda.

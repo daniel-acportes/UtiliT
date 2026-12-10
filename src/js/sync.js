@@ -10,9 +10,8 @@ const SCOPES = 'https://www.googleapis.com/auth/drive.appdata openid email';
 const FILE_NAME = 'utilit-data.json';
 const API = 'https://www.googleapis.com/drive/v3/files';
 const UPLOAD = 'https://www.googleapis.com/upload/drive/v3/files';
-const RENEW_TIMEOUT = 8000;
 
-// code: 'auth' (precisa entrar de novo) | 'http' | 'network'.
+// code: 'auth' (precisa entrar de novo) | 'loading' (script do Google carregando) | 'http' | 'network'.
 function syncError(code, message) {
   return Object.assign(new Error(message), { code });
 }
@@ -31,14 +30,26 @@ export function createDriveClient({ fetch, getToken }) {
     } catch {
       throw syncError('network', 'Sem conexão com o Google Drive.');
     }
-    if (response.status === 401) throw syncError('auth', 'Sessão do Google expirada.');
+    if (response.status === 401) {
+      clearToken(); // o próximo pedido busca um token novo
+      throw syncError('auth', 'Sessão do Google expirada.');
+    }
     if (!response.ok) throw syncError('http', `Google Drive respondeu ${response.status}.`);
     return response;
   }
 
+  async function json(response) {
+    try {
+      return await response.json();
+    } catch {
+      throw syncError('http', 'Resposta inválida do Google Drive.');
+    }
+  }
+
+  // Mais antigo primeiro: se dois dispositivos criarem o arquivo juntos, todos usam o mesmo.
   async function findId() {
-    const query = new URLSearchParams({ spaces: 'appDataFolder', q: `name='${FILE_NAME}'`, fields: 'files(id)' });
-    const { files = [] } = await (await call(`${API}?${query}`)).json();
+    const query = new URLSearchParams({ spaces: 'appDataFolder', q: `name='${FILE_NAME}'`, fields: 'files(id)', orderBy: 'createdTime' });
+    const { files = [] } = await json(await call(`${API}?${query}`));
     return files[0]?.id ?? null;
   }
 
@@ -76,25 +87,47 @@ export function createDriveClient({ fetch, getToken }) {
         headers: { 'Content-Type': `multipart/related; boundary=${boundary}` },
         body: multipart,
       });
-      fileId = (await created.json()).id ?? null;
+      fileId = (await json(created)).id ?? null;
     },
   };
 }
 
 // ---------- Login (Google Identity Services, token model) ----------
 
-// O token vive só na memória (~1 h); nunca vai para o localStorage.
-let token = null; // { value, expiresAt }
+// O popup do Google só abre dentro de um clique, então não há renovação silenciosa:
+// o token (~1 h) fica na sessionStorage da aba (sobrevive a recarregar, não a fechar).
+// Sem token válido, a sincronização pausa até um clique em "Reconectar".
+const TOKEN_KEY = 'utilit_sync_token';
+let gis = null;
 let gisPromise = null;
 
-// Carrega o script do Google sob demanda. Chame antes do clique de login:
-// o popup só abre se requestAccessToken rodar logo após o gesto do usuário.
+function readToken() {
+  try {
+    const token = JSON.parse(sessionStorage.getItem(TOKEN_KEY) ?? 'null');
+    return token && Date.now() < token.expiresAt ? token.value : null;
+  } catch {
+    return null;
+  }
+}
+
+export function clearToken() {
+  try {
+    sessionStorage.removeItem(TOKEN_KEY);
+  } catch {
+    // sessionStorage indisponível: nada a limpar
+  }
+}
+
+export const hasToken = () => readToken() !== null;
+export const isGisReady = () => gis !== null;
+
+// Carrega o script do Google sob demanda. Chame antes do clique de login (ao abrir o modal).
 export function loadGis() {
   gisPromise ??= new Promise((resolve, reject) => {
     const script = document.createElement('script');
     script.src = 'https://accounts.google.com/gsi/client';
     script.async = true;
-    script.onload = () => resolve(window.google);
+    script.onload = () => resolve((gis = window.google));
     script.onerror = () => {
       gisPromise = null;
       reject(syncError('network', 'Não foi possível carregar o login do Google.'));
@@ -104,38 +137,39 @@ export function loadGis() {
   return gisPromise;
 }
 
-const hasToken = () => token !== null && Date.now() < token.expiresAt;
-
-// prompt: 'select_account' (entrar), '' (reconectar num clique), 'none' (sem interação).
-async function requestToken(prompt, hint) {
-  const google = await loadGis();
+// Abre o popup: chame direto do clique, com o script já carregado (isGisReady).
+// prompt: 'select_account' (entrar) | '' (reconectar).
+function requestToken(prompt, hint) {
+  if (!gis) return Promise.reject(syncError('loading', 'O login do Google ainda está carregando. Tente de novo em instantes.'));
   return new Promise((resolve, reject) => {
-    const timer = prompt === 'none' ? setTimeout(() => reject(syncError('auth', 'Renovação sem resposta.')), RENEW_TIMEOUT) : null;
-    const done = (fn, value) => {
-      clearTimeout(timer);
-      fn(value);
-    };
-    google.accounts.oauth2
+    gis.accounts.oauth2
       .initTokenClient({
         client_id: GOOGLE_CLIENT_ID,
         scope: SCOPES,
         prompt,
         login_hint: hint || undefined,
         callback: (response) => {
-          if (response.error) return done(reject, syncError('auth', response.error));
-          token = { value: response.access_token, expiresAt: Date.now() + (Number(response.expires_in) - 60) * 1000 };
-          done(resolve, token.value);
+          if (response.error) return reject(syncError('auth', response.error));
+          const token = { value: response.access_token, expiresAt: Date.now() + (Number(response.expires_in) - 60) * 1000 };
+          try {
+            sessionStorage.setItem(TOKEN_KEY, JSON.stringify(token));
+          } catch {
+            // sem sessionStorage: vale só para esta troca
+          }
+          resolve(token.value);
         },
-        error_callback: (err) => done(reject, syncError('auth', err?.type ?? 'Login cancelado.')),
+        error_callback: (err) => reject(syncError('auth', err?.type ?? 'Login cancelado.')),
       })
       .requestAccessToken();
   });
 }
 
-// Token válido; sem ele, interactive = true pede ao Google (dentro de um clique), senão tenta sem interação.
+// Token válido; sem ele, interactive (dentro de um clique) abre o popup, senão erro 'auth'.
 export function ensureToken({ interactive = false, hint = '' } = {}) {
-  if (hasToken()) return Promise.resolve(token.value);
-  return requestToken(interactive ? '' : 'none', hint);
+  const value = readToken();
+  if (value) return Promise.resolve(value);
+  if (!interactive) return Promise.reject(syncError('auth', 'Reconecte para sincronizar.'));
+  return requestToken('', hint);
 }
 
 // Entrar: escolhe a conta e devolve o e-mail ('' se não der para ler).
@@ -150,8 +184,9 @@ export async function signIn() {
 }
 
 export function signOut() {
-  if (token && window.google?.accounts?.oauth2) window.google.accounts.oauth2.revoke(token.value, () => {});
-  token = null;
+  const value = readToken();
+  if (value && gis) gis.accounts.oauth2.revoke(value, () => {});
+  clearToken();
 }
 
 export const drive = createDriveClient({ fetch: (...args) => fetch(...args), getToken: () => ensureToken() });

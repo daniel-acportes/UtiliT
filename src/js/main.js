@@ -31,7 +31,7 @@ import {
   resolveSync,
   cloudPayload,
 } from './storage.js';
-import { GOOGLE_CLIENT_ID, drive, loadGis, ensureToken, signIn, signOut } from './sync.js';
+import { GOOGLE_CLIENT_ID, drive, loadGis, ensureToken, hasToken, isGisReady, signIn, signOut } from './sync.js';
 import { exportBackup, readBackupFile, shareBackup, shareFallbackLinks } from './importExport.js';
 import {
   renderApp,
@@ -56,11 +56,13 @@ const SAVE_ERROR = 'Não foi possível salvar. Verifique o armazenamento do nave
 let data = loadData();
 
 // Salva e re-renderiza. Devolve null em sucesso ou a mensagem de erro.
-function commit(next) {
+// userEdit = false (migração automática): não conta como edição para a sincronização,
+// senão um dispositivo desatualizado passaria por "mais recente" que a nuvem.
+function commit(next, userEdit = true) {
   if (!saveData(next)) return SAVE_ERROR;
   data = next;
   render();
-  markPending();
+  if (userEdit) markPending();
   return null;
 }
 
@@ -167,7 +169,7 @@ async function migrateBrands() {
     const index = await loadBrandIndex();
     const result = resolveMissingBrands(data, index); // usa o estado atual, após o download
     if (result.changed) {
-      const saveError = commit(result.data);
+      const saveError = commit(result.data, false);
       if (saveError) console.warn(saveError);
     }
   } catch (err) {
@@ -332,9 +334,10 @@ systemLight.addEventListener('change', () => {
 
 const PUSH_DELAY = 3000;
 let syncState = loadSyncState();
-let needsReconnect = false; // token expirou e não deu para renovar sem um clique
+let needsReconnect = false; // sem token válido: pausa até um clique em "Reconectar"
 let syncing = null; // promessa da sincronização em andamento
 let pushTimer = null;
+let syncEpoch = 0; // muda ao sair/entrar: resultados de trocas antigas são descartados
 
 function updateSync(patch) {
   syncState = { ...syncState, ...patch };
@@ -354,53 +357,74 @@ function markPending() {
 
 const SYNC_MESSAGES = {
   auth: 'Não foi possível confirmar sua conta Google. Tente de novo.',
+  loading: 'O login do Google ainda está carregando. Tente de novo em instantes.',
   network: 'Sem conexão com o Google Drive. As mudanças ficam salvas aqui e sobem depois.',
   http: 'O Google Drive recusou a sincronização. Tente de novo mais tarde.',
 };
 
 // Troca dados locais <-> arquivo na nuvem. Devolve null ou a mensagem de erro.
-// interactive: pode abrir o popup do Google (só dentro de um clique).
-function syncNow({ interactive = false } = {}) {
-  if (!syncState.signedIn) return Promise.resolve(null);
-  syncing ??= (async () => {
-    try {
-      await ensureToken({ interactive, hint: syncState.email });
-      needsReconnect = false;
-      const snapshot = data;
-      const remote = await drive.read();
-      if (data !== snapshot) return null; // editado durante a leitura: o envio agendado refaz a troca
-      const result = resolveSync({ local: data, remote: remote?.data ?? null, state: syncState });
-      if (result.data !== data) {
-        if (!saveData(result.data)) return SAVE_ERROR;
-        data = result.data;
-        render();
-        migrateBrands();
-      }
-      if (result.push) {
-        const at = Date.now();
-        await drive.write(cloudPayload(data, at));
-        // Editado durante o envio: continua pendente (o timer já agendado envia de novo).
-        updateSync({ lastRemoteAt: at, pending: syncState.localAt > at, lastSyncAt: at });
-      } else {
-        updateSync({ lastRemoteAt: result.at, pending: false, lastSyncAt: Date.now() });
-      }
-      return null;
-    } catch (err) {
-      console.warn('UtiliT: sincronização falhou.', err);
-      if (err?.code === 'auth') needsReconnect = true;
-      return SYNC_MESSAGES[err?.code] ?? 'Não foi possível sincronizar.';
-    } finally {
-      syncing = null;
-    }
-  })();
+// interactive: pode abrir o popup do Google (só direto de um clique).
+async function syncNow({ interactive = false } = {}) {
+  if (!syncState.signedIn) return null;
+  // Um clique não reaproveita a troca silenciosa em andamento: espera e abre o popup.
+  if (interactive && syncing) await syncing;
+  syncing ??= runSync(interactive);
   return syncing;
 }
 
+async function runSync(interactive) {
+  const epoch = syncEpoch;
+  const stale = () => epoch !== syncEpoch; // saiu ou trocou de conta no meio
+  try {
+    await ensureToken({ interactive, hint: syncState.email });
+    needsReconnect = false;
+    const snapshot = data;
+    const remote = await drive.read();
+    if (stale() || data !== snapshot) return null; // editado durante a leitura: o envio agendado refaz a troca
+    const result = resolveSync({ local: data, remote: remote?.data ?? null, state: syncState });
+    if (result.data !== data) {
+      if (!saveData(result.data)) return SAVE_ERROR;
+      data = result.data;
+      render();
+      migrateBrands();
+    }
+    if (result.push) {
+      const at = Date.now();
+      await drive.write(cloudPayload(data, at));
+      if (stale()) return null;
+      // Editado durante o envio: continua pendente (o timer já agendado envia de novo).
+      updateSync({ lastRemoteAt: at, pending: syncState.localAt > at, lastSyncAt: at });
+    } else {
+      updateSync({ lastRemoteAt: result.at, pending: false, lastSyncAt: Date.now() });
+    }
+    return null;
+  } catch (err) {
+    if (stale()) return null;
+    console.warn('UtiliT: sincronização falhou.', err);
+    if (err?.code === 'auth') needsReconnect = true;
+    return SYNC_MESSAGES[err?.code] ?? 'Não foi possível sincronizar.';
+  } finally {
+    syncing = null;
+  }
+}
+
 // Sincronização automática (ao abrir, voltar à aba, após editar): erros não interrompem o uso.
+// Sem token (aba nova ou expirado), pausa e avisa uma vez por sessão.
 async function autoSync() {
   if (!syncState.signedIn || needsReconnect) return;
-  await syncNow();
-  if (needsReconnect) showToast('A sessão do Google expirou. Abra "Google Drive" no menu + para reconectar.');
+  if (hasToken()) await syncNow();
+  else needsReconnect = true;
+  if (needsReconnect) warnPaused();
+}
+
+function warnPaused() {
+  try {
+    if (sessionStorage.getItem('utilit_sync_warned')) return;
+    sessionStorage.setItem('utilit_sync_warned', '1');
+  } catch {
+    // sem sessionStorage: avisa mesmo assim
+  }
+  showToast('Sincronização pausada. Abra "Google Drive" no menu + e clique em Reconectar.');
 }
 
 function openSync() {
@@ -409,12 +433,15 @@ function openSync() {
     state: syncState,
     needsReconnect,
     onSignIn: async () => {
+      if (!isGisReady()) return SYNC_MESSAGES.loading;
       let email;
       try {
         email = await signIn();
       } catch (err) {
         return err?.code === 'network' ? err.message : 'Login cancelado ou não autorizado.';
       }
+      syncEpoch++;
+      await syncing; // termina (e descarta) qualquer troca da sessão anterior
       updateSync({ ...emptySyncState(), signedIn: true, email });
       needsReconnect = false;
       const error = await syncNow();
@@ -422,6 +449,7 @@ function openSync() {
       return null;
     },
     onSyncNow: async () => {
+      if (needsReconnect && !hasToken() && !isGisReady()) return SYNC_MESSAGES.loading;
       const error = await syncNow({ interactive: true });
       if (error) return error;
       showToast('Sincronizado com o Google Drive.');
@@ -429,6 +457,7 @@ function openSync() {
     },
     onSignOut: () => {
       clearTimeout(pushTimer);
+      syncEpoch++;
       signOut();
       needsReconnect = false;
       syncState = emptySyncState();
