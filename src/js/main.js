@@ -25,7 +25,13 @@ import {
   resolveMissingBrands,
   hasMissingBrands,
   hasContent,
+  loadSyncState,
+  saveSyncState,
+  emptySyncState,
+  resolveSync,
+  cloudPayload,
 } from './storage.js';
+import { GOOGLE_CLIENT_ID, drive, loadGis, ensureToken, signIn, signOut } from './sync.js';
 import { exportBackup, readBackupFile, shareBackup, shareFallbackLinks } from './importExport.js';
 import {
   renderApp,
@@ -37,6 +43,7 @@ import {
   openShareFallbackModal,
   openMoveModal,
   openThemeModal,
+  openSyncModal,
   showToast,
   mountNav,
   mountDragAndDrop,
@@ -53,6 +60,7 @@ function commit(next) {
   if (!saveData(next)) return SAVE_ERROR;
   data = next;
   render();
+  markPending();
   return null;
 }
 
@@ -320,6 +328,124 @@ systemLight.addEventListener('change', () => {
   if (!shown.theme) applyAppearance(shown, true);
 });
 
+// ---------- Sincronização (Google Drive) ----------
+
+const PUSH_DELAY = 3000;
+let syncState = loadSyncState();
+let needsReconnect = false; // token expirou e não deu para renovar sem um clique
+let syncing = null; // promessa da sincronização em andamento
+let pushTimer = null;
+
+function updateSync(patch) {
+  syncState = { ...syncState, ...patch };
+  saveSyncState(syncState);
+}
+
+// Mudança local: marca pendente e envia depois de PUSH_DELAY (agrupa edições seguidas).
+function markPending() {
+  if (!syncState.signedIn) return;
+  updateSync({ pending: true, localAt: Date.now() });
+  clearTimeout(pushTimer);
+  pushTimer = setTimeout(async () => {
+    await syncing; // não perde a mudança se outra troca estiver em andamento
+    autoSync();
+  }, PUSH_DELAY);
+}
+
+const SYNC_MESSAGES = {
+  auth: 'Não foi possível confirmar sua conta Google. Tente de novo.',
+  network: 'Sem conexão com o Google Drive. As mudanças ficam salvas aqui e sobem depois.',
+  http: 'O Google Drive recusou a sincronização. Tente de novo mais tarde.',
+};
+
+// Troca dados locais <-> arquivo na nuvem. Devolve null ou a mensagem de erro.
+// interactive: pode abrir o popup do Google (só dentro de um clique).
+function syncNow({ interactive = false } = {}) {
+  if (!syncState.signedIn) return Promise.resolve(null);
+  syncing ??= (async () => {
+    try {
+      await ensureToken({ interactive, hint: syncState.email });
+      needsReconnect = false;
+      const snapshot = data;
+      const remote = await drive.read();
+      if (data !== snapshot) return null; // editado durante a leitura: o envio agendado refaz a troca
+      const result = resolveSync({ local: data, remote: remote?.data ?? null, state: syncState });
+      if (result.data !== data) {
+        if (!saveData(result.data)) return SAVE_ERROR;
+        data = result.data;
+        render();
+        migrateBrands();
+      }
+      if (result.push) {
+        const at = Date.now();
+        await drive.write(cloudPayload(data, at));
+        // Editado durante o envio: continua pendente (o timer já agendado envia de novo).
+        updateSync({ lastRemoteAt: at, pending: syncState.localAt > at, lastSyncAt: at });
+      } else {
+        updateSync({ lastRemoteAt: result.at, pending: false, lastSyncAt: Date.now() });
+      }
+      return null;
+    } catch (err) {
+      console.warn('UtiliT: sincronização falhou.', err);
+      if (err?.code === 'auth') needsReconnect = true;
+      return SYNC_MESSAGES[err?.code] ?? 'Não foi possível sincronizar.';
+    } finally {
+      syncing = null;
+    }
+  })();
+  return syncing;
+}
+
+// Sincronização automática (ao abrir, voltar à aba, após editar): erros não interrompem o uso.
+async function autoSync() {
+  if (!syncState.signedIn || needsReconnect) return;
+  await syncNow();
+  if (needsReconnect) showToast('A sessão do Google expirou. Abra "Google Drive" no menu + para reconectar.');
+}
+
+function openSync() {
+  loadGis().catch(() => {}); // pré-carrega: o popup do login precisa abrir logo após o clique
+  openSyncModal({
+    state: syncState,
+    needsReconnect,
+    onSignIn: async () => {
+      let email;
+      try {
+        email = await signIn();
+      } catch (err) {
+        return err?.code === 'network' ? err.message : 'Login cancelado ou não autorizado.';
+      }
+      updateSync({ ...emptySyncState(), signedIn: true, email });
+      needsReconnect = false;
+      const error = await syncNow();
+      showToast(error ? `Conectado, mas a sincronização falhou: ${error}` : 'Atalhos sincronizados com o Google Drive.', error ? 'error' : 'info');
+      return null;
+    },
+    onSyncNow: async () => {
+      const error = await syncNow({ interactive: true });
+      if (error) return error;
+      showToast('Sincronizado com o Google Drive.');
+      return null;
+    },
+    onSignOut: () => {
+      clearTimeout(pushTimer);
+      signOut();
+      needsReconnect = false;
+      syncState = emptySyncState();
+      saveSyncState(syncState);
+      showToast('Você saiu. Os atalhos continuam neste dispositivo.');
+      return null;
+    },
+  });
+}
+
+if (GOOGLE_CLIENT_ID) {
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') autoSync();
+  });
+  window.addEventListener('online', autoSync);
+}
+
 // ---------- Inicialização ----------
 
 // Aplica o resultado de uma operação de arraste: erro vira toast; sucesso é salvo e renderizado.
@@ -370,7 +496,9 @@ mountFab([
   { label: 'Importar backup', icon: 'upload_file', onClick: importBackup },
   { label: 'Exportar backup', icon: 'download', onClick: exportData },
   { label: 'Compartilhar backup', icon: 'share', onClick: shareData },
+  ...(GOOGLE_CLIENT_ID ? [{ label: 'Google Drive', icon: 'cloud_sync', onClick: openSync }] : []),
   { separator: true },
   { label: 'Temas', icon: 'palette', onClick: openThemes },
 ]);
 migrateBrands();
+if (GOOGLE_CLIENT_ID && syncState.signedIn) autoSync();

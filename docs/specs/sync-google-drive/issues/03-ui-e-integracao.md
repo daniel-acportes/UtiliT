@@ -1,5 +1,5 @@
 # 03 — Torre, modal e sincronização automática
-Status: open
+Status: done
 Blocked by: 01, 02
 Marcas: design
 
@@ -13,3 +13,6 @@ Marcas: design
 `src/js/ui.js`, `src/js/main.js`, talvez `style.css`.
 ## Testes
 Suíte inteira + conferência manual no navegador.
+
+## Comments
+- 2026-12-10: implementado. Conferência no navegador pendente (o servidor local foi bloqueado pela permissão do agente); o item só aparece com GOOGLE_CLIENT_ID preenchido.

@@ -1446,6 +1446,42 @@ export function openShareFallbackModal({ links, failed = false }) {
   });
 }
 
+// Sincronização com o Google Drive. state: { signedIn, email, lastSyncAt }.
+// Cada handler devolve mensagem de erro (string) ou null (fecha o modal).
+export function openSyncModal({ state, needsReconnect = false, onSignIn, onSyncNow, onSignOut }) {
+  const form = el('form', 'modal-form');
+  const primary = el('button', 'btn btn-primary btn-link'); // btn-link: alinha ícone + texto
+  primary.type = 'submit';
+  let modal;
+
+  if (!state.signedIn) {
+    form.append(
+      el('p', 'modal-text', 'Entre com sua conta Google para guardar partições e atalhos no seu Google Drive e usá-los em qualquer dispositivo. Tema e cor continuam por dispositivo.'),
+    );
+    primary.append(icon('login'), el('span', '', 'Entrar com Google'));
+    const cancel = actionButton('Cancelar');
+    cancel.addEventListener('click', () => modal.close());
+    form.append(actionRow(cancel, primary));
+  } else {
+    const who = state.email ? `Conectado como ${state.email}.` : 'Conectado ao Google Drive.';
+    const when = state.lastSyncAt
+      ? `Última sincronização: ${new Date(state.lastSyncAt).toLocaleString('pt-BR')}.`
+      : 'Ainda não sincronizado.';
+    form.append(el('p', 'modal-text', `${who} ${when}`));
+    if (needsReconnect) form.append(el('p', 'modal-text', 'A sessão do Google expirou: reconecte para voltar a sincronizar.'));
+    primary.append(icon('sync'), el('span', '', needsReconnect ? 'Reconectar' : 'Sincronizar agora'));
+    const leave = actionButton('Sair');
+    leave.addEventListener('click', () => submitWith(modal, onSignOut));
+    form.append(actionRow(leave, primary));
+  }
+
+  modal = openModal({ title: 'Google Drive', icon: 'cloud_sync', content: form });
+  form.addEventListener('submit', (event) => {
+    event.preventDefault();
+    submitWith(modal, state.signedIn ? onSyncNow : onSignIn);
+  });
+}
+
 // onSubmit(targetTopicId) devolve mensagem de erro (string) ou null.
 export function openMoveModal({ topic, targets, onSubmit }) {
   const form = el('form', 'modal-form');
