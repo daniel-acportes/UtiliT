@@ -1,5 +1,5 @@
 # 02 — Cliente Google Drive (sync.js)
-Status: open
+Status: done
 Blocked by: —
 
 ## Critérios de aceite
