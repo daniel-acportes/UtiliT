@@ -659,3 +659,51 @@ export function mergeImported(current, raw) {
     settings: { ...current.settings },
   };
 }
+
+// ---------- Sincronização (Google Drive) ----------
+
+// Estado da sincronização neste dispositivo, separado de utilit_data (o backup não muda).
+// lastRemoteAt: updatedAt do arquivo na nuvem na última troca (null = primeira sincronização).
+// localAt: quando os dados locais mudaram por último. pending: mudança local ainda não enviada.
+export const SYNC_KEY = 'utilit_sync';
+
+export function emptySyncState() {
+  return { signedIn: false, email: '', lastRemoteAt: null, localAt: 0, pending: false };
+}
+
+export function loadSyncState() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(SYNC_KEY) ?? 'null');
+    return isObject(raw) ? { ...emptySyncState(), ...raw } : emptySyncState();
+  } catch {
+    return emptySyncState();
+  }
+}
+
+export function saveSyncState(state) {
+  try {
+    localStorage.setItem(SYNC_KEY, JSON.stringify(state));
+  } catch (err) {
+    console.error('UtiliT: falha ao gravar o estado da sincronização.', err);
+  }
+}
+
+// O que vai para a nuvem: partições e órfãos. Tema e cor de destaque ficam por dispositivo.
+export function cloudPayload(data, updatedAt) {
+  return { version: SCHEMA_VERSION, topics: data.topics, orphans: data.orphans, updatedAt };
+}
+
+// Decide a troca entre dados locais e o arquivo na nuvem.
+// Devolve { data, push, at }: data = estado local resultante; push = enviar data à nuvem;
+// at = updatedAt da nuvem adotada (quando não envia).
+export function resolveSync({ local, remote, state }) {
+  const valid = isObject(remote) && Array.isArray(remote.topics);
+  const keepSettings = (cloud) => ({ ...sanitizeData(cloud), settings: { ...local.settings } });
+  if (!valid) return { data: local, push: true, at: null };
+  const remoteAt = Number(remote.updatedAt) || 0;
+  if (state.lastRemoteAt === null) return { data: mergeImported(local, remote), push: true, at: null };
+  const remoteChanged = remoteAt !== state.lastRemoteAt;
+  if (!remoteChanged) return { data: local, push: state.pending, at: remoteAt };
+  if (!state.pending || remoteAt >= state.localAt) return { data: keepSettings(remote), push: false, at: remoteAt };
+  return { data: local, push: true, at: null };
+}
