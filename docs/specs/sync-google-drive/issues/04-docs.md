@@ -1,5 +1,5 @@
 # 04 — Atualizar o CLAUDE.md e o guia do Client ID
-Status: open
+Status: done
 Blocked by: 03
 
 ## Critérios de aceite

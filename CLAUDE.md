@@ -2,7 +2,7 @@
 
 ## 1. Visão Geral e Arquitetura
 
-* **Plataforma:** GitHub Pages (100% estático, client-side).
+* **Plataforma:** GitHub Pages (100% estático, client-side). Sem backend: a sincronização usa o Google Drive do próprio usuário direto do navegador (§7, ADR-0001).
 * **Stack:** HTML5, CSS3 e JavaScript Vanilla ES6+ com ES Modules nativos (`<script type="module">`). Proibido: frameworks (React, Vue etc.), pré-processadores e bundlers.
 * **Módulos e responsabilidades:**
   * `index.html`: estrutura base; aplica tema e cor de destaque antes da primeira pintura (sem flash).
@@ -10,7 +10,9 @@
   * `src/js/storage.js`: só funções puras de dados e persistência (`localStorage`).
   * `src/js/ui.js`: só criação/atualização do DOM, modais, menus e toasts.
   * `src/js/importExport.js`: parse/stringify do JSON e arquivos (Blob, download, upload, compartilhamento).
+  * `src/js/sync.js`: login Google (GIS) e leitura/gravação do arquivo na nuvem (Drive REST). Só I/O; a decisão fica em `storage.js` (`resolveSync`).
   * `src/js/main.js`: ponto de entrada; liga os módulos e registra os eventos.
+* **Testes:** `npm test` (`node --test`, sem dependências) em `tests/*.test.js`, cobrindo lógica pura e o cliente do Drive com `fetch` falso.
 * **Erros:** `JSON.parse()` e leitura de arquivos sempre em `try/catch`.
 
 ## 2. Design System
@@ -77,6 +79,7 @@
 
   * `icon` (Material Symbol) e `brand` (slug do thesvg) são opcionais. `brand: null` = já procurado, sem marca; ausente = ainda não resolvido.
   * `settings.theme`: `'dark'` | `'light'` | ausente (Sistema). `settings.accent`: `#rrggbb` normalizado | ausente (Padrão).
+* **Sincronização:** chave separada `utilit_sync` (`{ signedIn, email, lastRemoteAt, localAt, pending, lastSyncAt }`); o schema de `utilit_data` e o backup não mudam.
 * **IDs:** partição = slug do título, com sufixo numérico se já existir (`divisao-1`, `divisao-1-2`); site = `site_<timestamp>`.
 * **URLs:** sem protocolo → prefixa `https://`; validada com `new URL()`. Inválida ou duplicada na mesma partição → bloqueada.
 * **Regra geral de duplicata (mesma URL no destino):** o atalho que chega (movido, arrastado ou importado) substitui o existente, inclusive `icon`/`brand`.
@@ -102,7 +105,11 @@
 ## 7. Interações
 
 * **Botão '+':** mesma silhueta dos atalhos; no hover/aberto fica redondo e brilhando, e o '+' gira até virar '×'. Abre uma torre vertical com ícones:
-  Nova partição · Novo atalho · — · Importar backup · Exportar backup · Compartilhar backup (`share`; sem partições nem órfãos → toast "Nada para compartilhar ainda") · — · Temas (`palette`).
+  Nova partição · Novo atalho · — · Importar backup · Exportar backup · Compartilhar backup (`share`; sem partições nem órfãos → toast "Nada para compartilhar ainda") · Google Drive (`cloud_sync`; oculto se `GOOGLE_CLIENT_ID` estiver vazio) · — · Temas (`palette`).
+* **Sincronização (Google Drive):** login opcional; sem login, nada muda (offline). Arquivo único `utilit-data.json` na `appDataFolder` (escopo `drive.appdata`), só com partições e órfãos (tema e cor ficam por dispositivo).
+  * Primeira sincronização de um dispositivo → `mergeImported` (§6; a nuvem vence em mesma URL). Depois: mudança local sobe 3 s após o `commit`; troca ao abrir e ao voltar à aba (`visibilitychange`, `online`); os dois lados alterados → vence o `updatedAt` mais recente.
+  * Token só na memória (~1 h). Renovação sem interação ao abrir; se falhar, toast e o modal oferece "Reconectar" (o popup do Google só abre num clique). Erros nunca apagam dados locais. Sair mantém os dados locais.
+  * Modal "Google Drive": sem login → texto + "Entrar com Google"; com login → e-mail, última sincronização, "Sincronizar agora"/"Reconectar", "Sair". Client ID: `docs/setup-google-client-id.md`.
 * **Long-press / botão direito → engrenagem:** long-press de 500 ms (pointer events; cancela ao mover > 10 px; suprime a navegação do link). Botão direito faz o mesmo sem esperar (suprime o menu nativo; ignorado durante arraste). A engrenagem é uma "gota" que desgruda do elemento (mesma substância, borda de 2px, filtro SVG goo) e volta para ele ao sumir. Ao tocar nela, as ações (Editar / Mover atalhos / Excluir) empilham em cima.
 * **Partições:**
   * Criar, renomear e excluir. Nome já existente ao criar/renomear → mescla automaticamente (sem duplicar; abre a existente).
@@ -127,3 +134,13 @@
 * Novas features ou mudanças de regra de negócio: siga o protocolo de `grill-me-triage.md` (sabatina → append das decisões em `triagem.txt`, na raiz e ignorado pelo git → confirmação antes de implementar).
 * Consolidação: `refine-triage.md` sintetiza o `triagem.txt` e, com aprovação do usuário, injeta as regras neste arquivo.
 * Este arquivo só é alterado com autorização explícita do usuário.
+
+## Agent skills
+
+### Issue tracker
+
+Specs e tickets em markdown local, em `docs/specs/<feature>/`. Ver `docs/agents/issue-tracker.md`.
+
+### Domain docs
+
+Contexto único (`GLOSSARY.md` + `docs/adr/`). Ver `docs/agents/domain.md`.
