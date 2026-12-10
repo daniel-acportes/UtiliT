@@ -4,7 +4,7 @@
 
 // Client ID OAuth (público, não é segredo). Vazio = sincronização oculta na interface.
 // Passo a passo para criar: docs/setup-google-client-id.md.
-export const GOOGLE_CLIENT_ID = '';
+export const GOOGLE_CLIENT_ID = '306448987066-127nhi2oddncjvc6maugid3qjk72tqif.apps.googleusercontent.com';
 
 const SCOPES = 'https://www.googleapis.com/auth/drive.appdata openid email';
 const FILE_NAME = 'utilit-data.json';
