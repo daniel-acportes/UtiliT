@@ -804,6 +804,13 @@ export function mountFab(items) {
     openFabMenu(fab, items);
   });
   document.body.append(fab);
+  // Tecla '+' (linha de cima ou teclado numérico) abre/fecha a torre, fora de campos e modais.
+  document.addEventListener('keydown', (event) => {
+    if (event.key !== '+' || event.ctrlKey || event.metaKey || event.altKey || activeModal || drag?.active) return;
+    if (event.target.closest?.('input, textarea, select, [contenteditable]')) return;
+    event.preventDefault();
+    fab.click();
+  });
 }
 
 function openFabMenu(fab, items) {
@@ -1470,15 +1477,28 @@ export function openSyncModal({ state, needsReconnect = false, onSignIn, onSyncN
     form.append(el('p', 'modal-text', `${who} ${when}`));
     if (needsReconnect) form.append(el('p', 'modal-text', 'A sessão do Google expirou: reconecte para voltar a sincronizar.'));
     primary.append(icon('sync'), el('span', '', needsReconnect ? 'Reconectar' : 'Sincronizar agora'));
-    const leave = actionButton('Sair');
+    const leave = actionButton('', 'btn btn-link');
+    leave.append(icon('logout'), el('span', '', 'Sair da conta'));
     leave.addEventListener('click', () => submitWith(modal, onSignOut));
     form.append(actionRow(leave, primary));
   }
 
   modal = openModal({ title: 'Google Drive', icon: 'cloud_sync', content: form });
-  form.addEventListener('submit', (event) => {
+  // Enquanto o login/troca roda: spinner + texto no botão e ações travadas (evita clique duplo).
+  form.addEventListener('submit', async (event) => {
     event.preventDefault();
-    submitWith(modal, state.signedIn ? onSyncNow : onSignIn);
+    if (primary.disabled) return;
+    const idle = [...primary.childNodes];
+    const buttons = [...form.querySelectorAll('button')];
+    primary.replaceChildren(icon('progress_activity'), el('span', '', state.signedIn ? 'Sincronizando…' : 'Conectando…'));
+    primary.classList.add('carregando');
+    primary.setAttribute('aria-busy', 'true');
+    for (const b of buttons) b.disabled = true;
+    await submitWith(modal, state.signedIn ? onSyncNow : onSignIn);
+    primary.replaceChildren(...idle);
+    primary.classList.remove('carregando');
+    primary.removeAttribute('aria-busy');
+    for (const b of buttons) b.disabled = false;
   });
 }
 

@@ -105,11 +105,12 @@
 ## 7. Interações
 
 * **Botão '+':** mesma silhueta dos atalhos; no hover/aberto fica redondo e brilhando, e o '+' gira até virar '×'. Abre uma torre vertical com ícones:
+  A tecla `+` (linha de cima ou teclado numérico) abre/fecha a torre, exceto em campos de texto, com modal aberto ou durante arraste (Ctrl/Alt/Meta + `+` são ignorados).
   Nova partição · Novo atalho · — · Importar backup · Exportar backup · Compartilhar backup (`share`; sem partições nem órfãos → toast "Nada para compartilhar ainda") · Google Drive (`cloud_sync`; oculto se `GOOGLE_CLIENT_ID` estiver vazio) · — · Temas (`palette`).
 * **Sincronização (Google Drive):** login opcional; sem login, nada muda (offline). Arquivo único `utilit-data.json` na `appDataFolder` (escopo `drive.appdata`), só com partições e órfãos (tema e cor ficam por dispositivo).
   * Primeira sincronização de um dispositivo → `mergeImported` (§6; a nuvem vence em mesma URL). Depois: mudança local sobe 3 s após o `commit`; troca ao abrir e ao voltar à aba (`visibilitychange`, `online`); os dois lados alterados → mescla com `mergeImported` (em mesma URL vence o lado alterado por último; exclusões podem voltar). Migração automática de marcas não conta como edição.
   * Token (~1 h) na `sessionStorage` da aba (`utilit_sync_token`); sobrevive a recarregar. Sem renovação silenciosa (o popup do Google só abre num clique): sem token, a sincronização pausa, um toast avisa uma vez por sessão e o modal oferece "Reconectar"; mudanças locais ficam pendentes e sobem ao reconectar. Erros nunca apagam dados locais. Sair mantém os dados locais.
-  * Modal "Google Drive": sem login → texto + "Entrar com Google"; com login → e-mail, última sincronização, "Sincronizar agora"/"Reconectar", "Sair". Client ID: `docs/setup-google-client-id.md`.
+  * Modal "Google Drive": sem login → texto + "Entrar com Google"; com login → e-mail, última sincronização, "Sincronizar agora"/"Reconectar", "Sair da conta" (ícone `logout`). Durante o login/troca, o botão principal mostra `progress_activity` girando + "Conectando…"/"Sincronizando…" e os botões ficam desabilitados. Client ID: `docs/setup-google-client-id.md`.
 * **Long-press / botão direito → engrenagem:** long-press de 500 ms (pointer events; cancela ao mover > 10 px; suprime a navegação do link). Botão direito faz o mesmo sem esperar (suprime o menu nativo; ignorado durante arraste). A engrenagem é uma "gota" que desgruda do elemento (mesma substância, borda de 2px, filtro SVG goo) e volta para ele ao sumir. Ao tocar nela, as ações (Editar / Mover atalhos / Excluir) empilham em cima.
 * **Partições:**
   * Criar, renomear e excluir. Nome já existente ao criar/renomear → mescla automaticamente (sem duplicar; abre a existente).
