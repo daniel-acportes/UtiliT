@@ -427,6 +427,12 @@ function warnPaused() {
   showToast('Sincronização pausada. Abra "Google Drive" no menu + e clique em Reconectar.');
 }
 
+// Troca disparada pelo usuário (clique ou Ctrl+S): pode abrir o popup para reconectar.
+async function syncFromClick() {
+  if (needsReconnect && !hasToken() && !isGisReady()) return SYNC_MESSAGES.loading;
+  return syncNow({ interactive: true });
+}
+
 function openSync() {
   loadGis().catch(() => {}); // pré-carrega: o popup do login precisa abrir logo após o clique
   openSyncModal({
@@ -449,8 +455,7 @@ function openSync() {
       return null;
     },
     onSyncNow: async () => {
-      if (needsReconnect && !hasToken() && !isGisReady()) return SYNC_MESSAGES.loading;
-      const error = await syncNow({ interactive: true });
+      const error = await syncFromClick();
       if (error) return error;
       showToast('Sincronizado com o Google Drive.');
       return null;
@@ -473,6 +478,20 @@ if (GOOGLE_CLIENT_ID) {
     if (document.visibilityState === 'visible') autoSync();
   });
   window.addEventListener('online', autoSync);
+  // Ctrl+S (Cmd+S): sincroniza agora em vez de salvar a página; sem login, abre o modal.
+  document.addEventListener('keydown', async (event) => {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 's') return;
+    event.preventDefault();
+    if (event.repeat) return;
+    if (!syncState.signedIn) {
+      openSync();
+      return;
+    }
+    if (needsReconnect) loadGis().catch(() => {});
+    showToast('Sincronizando com o Google Drive…');
+    const error = await syncFromClick();
+    showToast(error ?? 'Sincronizado com o Google Drive.', error ? 'error' : 'info');
+  });
 }
 
 // ---------- Inicialização ----------
