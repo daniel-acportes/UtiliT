@@ -427,7 +427,7 @@ function warnPaused() {
   showToast('Sincronização pausada. Abra "Google Drive" no menu + e clique em Reconectar.');
 }
 
-// Troca disparada pelo usuário (clique ou Ctrl+S): pode abrir o popup para reconectar.
+// Troca disparada pelo usuário (clique ou Ctrl+Shift+S): pode abrir o popup para reconectar.
 async function syncFromClick() {
   if (needsReconnect && !hasToken() && !isGisReady()) return SYNC_MESSAGES.loading;
   return syncNow({ interactive: true });
@@ -478,9 +478,9 @@ if (GOOGLE_CLIENT_ID) {
     if (document.visibilityState === 'visible') autoSync();
   });
   window.addEventListener('online', autoSync);
-  // Ctrl+S (Cmd+S): sincroniza agora em vez de salvar a página; sem login, abre o modal.
+  // Ctrl+Shift+S (Cmd+Shift+S): sincroniza agora; sem login, abre o modal.
   document.addEventListener('keydown', async (event) => {
-    if (!(event.ctrlKey || event.metaKey) || event.altKey || event.key.toLowerCase() !== 's') return;
+    if (!(event.ctrlKey || event.metaKey) || !event.shiftKey || event.altKey || event.key.toLowerCase() !== 's') return;
     event.preventDefault();
     if (event.repeat) return;
     if (!syncState.signedIn) {
